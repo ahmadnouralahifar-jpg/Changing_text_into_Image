@@ -1,4 +1,7 @@
 ﻿segment_key,segment_size,number_of_segments,min_letters_in_segment,max_letters_in_segment,number_of_probability_observations
+whole_quran,Whole Quran,1,332837,332837,30
+first_half,First half of Quran,1,166418,166418,30
+first_quarter,First quarter of Quran,1,83209,83209,30
 quarter_page,1/4 page,2416,137,138,72480
 half_page,1/2 page,1208,275,276,36240
 20_pages,20 pages,31,2205,11022,930
