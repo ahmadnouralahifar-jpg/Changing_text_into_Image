@@ -1,20 +1,4 @@
-
-"""Letter probability analysis for the Holy Quran.
-
-The text file format is:
-surah|ayah|text
-
-The script calculates:
-1. Whole Quran
-2. First half of the Quran
-3. First quarter of the Quran
-4. Quarter-page, half-page, 1, 2, 3, 4, 5, 10 and 20-page segments.
-
-Page-based calculations use 604 equal-length page-equivalents.
-They do not reconstruct the actual printed page boundaries.
-"""
-
-from pathlib import Path
+import os
 import csv
 import unicodedata
 from collections import Counter
@@ -23,477 +7,413 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 
-# Change this path if your Quran text file is stored elsewhere.
-INPUT_FILE = Path(
-    r"C:\Users\Mohammad\Documents\GitHub\projects\Quran_Research\data\quran_simple.txt"
+# ------------------------------------------------------------
+# تنظیمات اصلی
+# ------------------------------------------------------------
+
+INPUT_FILE = (
+    r"C:\Users\Mohammad\Documents\GitHub\projects\Quran_Research"
+    r"\data\quran_simple.txt"
 )
 
-OUTPUT_DIR = Path("Quran_PDF_Analysis")
-STANDARD_PAGE_COUNT = 604
+OUTPUT_DIR = (
+    r"C:\Users\Mohammad\Documents\GitHub\projects\data_mining"
+    r"\data_minig\Quran_PDF_Analysis"
+)
 
-# Normalize some Arabic letter forms.
-NORMALIZE = {
-    "أ": "ا",
-    "إ": "ا",
-    "آ": "ا",
-    "ٱ": "ا",
-    "ى": "ي",
-    "ؤ": "ء",
-    "ئ": "ء",
+# تعداد صفحه‌های معادل برای قرآن
+ASSUMED_PAGES = 604
+
+# برای همهٔ اندازه‌ها، واحد پایه یک‌چهارم صفحه است.
+SEGMENT_SIZES_IN_QUARTERS = {
+    "20_pages": 80,
+    "10_pages": 40,
+    "5_pages": 20,
+    "4_pages": 16,
+    "3_pages": 12,
+    "2_pages": 8,
+    "1_page": 4,
+    "half_page": 2,
+    "quarter_page": 1,
 }
 
+# ترتیب ثابت حروف برای نمودارها
+ARABIC_LETTER_ORDER = list("ابتثجحخدذرزسشصضطظعغفقكلمنهويء")
 
-def extract_letters(path):
-    """Read the Quran text and extract normalized Arabic letters."""
 
+# ------------------------------------------------------------
+# یکسان‌سازی و استخراج حروف
+# ------------------------------------------------------------
+
+def normalize_letter(char):
+    """حروف هم‌شکل را یکسان می‌کند و نشانه‌ها را کنار می‌گذارد."""
+
+    # حذف کشیده
+    if char == "ـ":
+        return ""
+
+    # حذف اعراب و نشانه‌های ترکیبی
+    if unicodedata.category(char).startswith("M"):
+        return ""
+
+    # یکسان‌سازی الف‌ها
+    if char in "أإآٱ":
+        return "ا"
+
+    # یکسان‌سازی ی
+    if char == "ى":
+        return "ي"
+
+    # یکسان‌سازی همزه‌های روی کرسی
+    if char in "ؤئ":
+        return "ء"
+
+    # مهم: تاء مربوطه به هاء تبدیل می‌شود، نه اینکه حذف شود.
+    if char == "ة":
+        return "ه"
+
+    # فقط حروف عربی/فارسی در محدودهٔ موردنظر
+    if "\u0600" <= char <= "\u06FF" and unicodedata.category(char).startswith("L"):
+        return char
+
+    return ""
+
+
+def extract_letters(file_path):
     letters = []
 
-    with path.open("r", encoding="utf-8") as file:
+    with open(file_path, "r", encoding="utf-8-sig") as file:
         for line in file:
             parts = line.rstrip("\n").split("|", 2)
 
+            # قالب فایل: شماره سوره | شماره آیه | متن آیه
             if len(parts) != 3:
                 continue
 
-            text = parts[2]
+            verse_text = parts[2]
 
-            for original in text:
-                decomposed = unicodedata.normalize("NFD", original)
-
-                for char in decomposed:
-
-                    # Remove tatweel.
-                    if char == "ـ":
-                        continue
-
-                    # Remove vowel marks and combining marks.
-                    if unicodedata.category(char).startswith("M"):
-                        continue
-
-                    char = NORMALIZE.get(char, char)
-
-                    # Keep Arabic letters only.
-                    if (
-                        unicodedata.category(char).startswith("L")
-                        and "\u0600" <= char <= "\u06ff"
-                    ):
-                        letters.append(char)
+            for char in verse_text:
+                normalized = normalize_letter(char)
+                if normalized:
+                    letters.append(normalized)
 
     return letters
 
 
-def calculate_probabilities(block, alphabet):
-    """Calculate the probability of every letter in a text block."""
+# ------------------------------------------------------------
+# محاسبهٔ احتمال حروف
+# ------------------------------------------------------------
 
-    counts = Counter(block)
-    total = len(block)
+def calculate_probabilities(text_letters, alphabet):
+    counts = Counter(text_letters)
+    total = len(text_letters)
 
     if total == 0:
-        raise ValueError("The selected text section is empty.")
+        return {letter: 0.0 for letter in alphabet}
 
-    probabilities = []
-
-    for letter in alphabet:
-        probability = counts[letter] / total
-
-        probabilities.append({
-            "letter": letter,
-            "count": counts[letter],
-            "total": total,
-            "probability": probability,
-            "percentage": probability * 100
-        })
-
-    return probabilities
+    return {
+        letter: counts.get(letter, 0) / total
+        for letter in alphabet
+    }
 
 
-def save_probability_csv(filename, probabilities):
-    """Save letter counts and probabilities to a CSV file."""
+def save_probability_csv(file_path, probability_rows, alphabet):
+    with open(file_path, "w", newline="", encoding="utf-8-sig") as file:
+        writer = csv.writer(file)
+        writer.writerow(["segment", "segment_number", "letter", "count", "probability"])
 
-    output_file = OUTPUT_DIR / filename
+        for row in probability_rows:
+            segment_name = row["segment"]
+            segment_number = row["segment_number"]
+            letters = row["letters"]
+            counts = Counter(letters)
+            total = len(letters)
 
-    with output_file.open(
+            for letter in alphabet:
+                count = counts.get(letter, 0)
+                probability = count / total if total else 0.0
+                writer.writerow([
+                    segment_name,
+                    segment_number,
+                    letter,
+                    count,
+                    probability,
+                ])
+
+
+# ------------------------------------------------------------
+# ساخت قطعه‌ها با اندازه‌های هم‌ارز صفحه
+# ------------------------------------------------------------
+
+def split_into_equal_units(letters, number_of_units):
+    """متن را به تعداد مشخصی قطعهٔ تقریباً هم‌اندازه تقسیم می‌کند."""
+    boundaries = np.linspace(0, len(letters), number_of_units + 1, dtype=int)
+    return [
+        letters[boundaries[i]:boundaries[i + 1]]
+        for i in range(number_of_units)
+    ]
+
+
+def group_units(units, group_size):
+    """واحدهای یک‌چهارم صفحه را در گروه‌های بزرگ‌تر جمع می‌کند."""
+    return [
+        units[i:i + group_size]
+        for i in range(0, len(units), group_size)
+    ]
+
+
+def flatten_groups(groups):
+    return [
+        [letter for unit in group for letter in unit]
+        for group in groups
+    ]
+
+
+# ------------------------------------------------------------
+# نمودار توزیع احتمال هر حرف برای کل کتاب، نصف و یک‌چهارم
+# ------------------------------------------------------------
+
+def plot_whole_half_quarter(letters, alphabet, output_dir):
+    total = len(letters)
+
+    texts = {
+        "کل قرآن": letters,
+        "نصف نخست قرآن": letters[: total // 2],
+        "یک‌چهارم نخست قرآن": letters[: total // 4],
+    }
+
+    plt.figure(figsize=(16, 7))
+
+    for label, subset in texts.items():
+        probabilities = calculate_probabilities(subset, alphabet)
+        values = [probabilities[letter] for letter in alphabet]
+        plt.plot(alphabet, values, marker="o", linewidth=2, markersize=4, label=label)
+
+    plt.title("Probability Distribution of Individual Letters")
+    plt.xlabel("Arabic letters")
+    plt.ylabel("Probability")
+    plt.grid(True, linestyle="--", alpha=0.35)
+    plt.legend()
+    plt.tight_layout()
+    plt.savefig(os.path.join(output_dir, "three_letter_distributions.png"), dpi=300)
+    plt.close()
+
+    with open(
+        os.path.join(output_dir, "three_letter_distributions.csv"),
         "w",
         newline="",
-        encoding="utf-8-sig"
+        encoding="utf-8-sig",
     ) as file:
-
         writer = csv.writer(file)
+        writer.writerow(["letter", "whole_quran", "first_half", "first_quarter"])
 
-        writer.writerow([
-            "letter",
-            "count",
-            "total_letters",
-            "probability",
-            "percentage"
-        ])
+        all_probs = {
+            name: calculate_probabilities(subset, alphabet)
+            for name, subset in texts.items()
+        }
 
-        for item in probabilities:
+        for letter in alphabet:
             writer.writerow([
-                item["letter"],
-                item["count"],
-                item["total"],
-                f'{item["probability"]:.12f}',
-                f'{item["percentage"]:.8f}'
+                letter,
+                all_probs["کل قرآن"][letter],
+                all_probs["نصف نخست قرآن"][letter],
+                all_probs["یک‌چهارم نخست قرآن"][letter],
             ])
 
 
-def main():
+# ------------------------------------------------------------
+# نمودارهای هیستوگرام توزیع احتمال حروف در قطعه‌ها
+# ------------------------------------------------------------
 
-    if not INPUT_FILE.exists():
-        raise FileNotFoundError(
-            f"Quran text file not found:\n{INPUT_FILE}\n"
-            "Please check INPUT_FILE at the beginning of the script."
+def plot_segment_histograms(segment_groups, alphabet, output_dir):
+    colors = [
+        "#3366CC", "#DC3912", "#109618", "#990099", "#FF9900",
+        "#0099C6", "#DD4477", "#66AA00", "#B82E2E",
+    ]
+
+    summary_rows = []
+    probability_rows = []
+
+    for index, (segment_name, group_size) in enumerate(SEGMENT_SIZES_IN_QUARTERS.items()):
+        groups = group_units(segment_groups, group_size)
+        blocks = flatten_groups(groups)
+
+        # تحلیل احتمال وقوع هر حرف در هر قطعه
+        for block_number, block in enumerate(blocks, start=1):
+            probability_map = calculate_probabilities(block, alphabet)
+            for letter in alphabet:
+                summary_rows.append({
+                    "segment": segment_name,
+                    "segment_number": block_number,
+                    "letter": letter,
+                    "count": Counter(block).get(letter, 0),
+                    "probability": probability_map[letter],
+                    "block_letters": len(block),
+                })
+
+        # در هیستوگرام، تمام احتمال‌های حروف در همهٔ قطعه‌های این اندازه
+        # کنار هم قرار می‌گیرند تا پراکندگی احتمال‌ها دیده شود.
+        all_probabilities = []
+        for block in blocks:
+            probability_map = calculate_probabilities(block, alphabet)
+            all_probabilities.extend(probability_map.values())
+
+        plt.figure(figsize=(10, 6))
+        plt.hist(
+            all_probabilities,
+            bins=30,
+            color=colors[index % len(colors)],
+            edgecolor="black",
+            alpha=0.82,
+        )
+        plt.title(f"Letter Probability Distribution Across {segment_name}")
+        plt.xlabel("Probability of a letter within a segment")
+        plt.ylabel("Frequency")
+        plt.grid(axis="y", linestyle="--", alpha=0.3)
+        plt.tight_layout()
+        plt.savefig(
+            os.path.join(output_dir, f"histogram_{segment_name}.png"),
+            dpi=300,
+        )
+        plt.close()
+
+        lengths = [len(block) for block in blocks]
+        summary_rows.append({
+            "segment": segment_name,
+            "segment_number": "SUMMARY",
+            "letter": "",
+            "count": len(blocks),
+            "probability": "",
+            "block_letters": f"{min(lengths)}..{max(lengths)}",
+        })
+
+        print(
+            f"{segment_name}: {len(blocks)} segments; "
+            f"letters per segment: {min(lengths)}..{max(lengths)}"
         )
 
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    # CSV تفصیلی احتمال حروف در تک‌تک قطعه‌ها
+    with open(
+        os.path.join(output_dir, "segment_letter_probabilities.csv"),
+        "w",
+        newline="",
+        encoding="utf-8-sig",
+    ) as file:
+        writer = csv.DictWriter(
+            file,
+            fieldnames=[
+                "segment", "segment_number", "letter",
+                "count", "probability", "block_letters",
+            ],
+        )
+        writer.writeheader()
+        writer.writerows(summary_rows)
 
-    # -------------------------------------------------
-    # 1. Extract Quran letters
-    # -------------------------------------------------
+    # خلاصهٔ تعداد قطعه‌ها و طول آن‌ها
+    with open(
+        os.path.join(output_dir, "segment_summary.csv"),
+        "w",
+        newline="",
+        encoding="utf-8-sig",
+    ) as file:
+        writer = csv.writer(file)
+        writer.writerow(["segment", "number_of_segments", "min_letters", "max_letters"])
+
+        for segment_name, group_size in SEGMENT_SIZES_IN_QUARTERS.items():
+            blocks = flatten_groups(group_units(segment_groups, group_size))
+            lengths = [len(block) for block in blocks]
+            writer.writerow([segment_name, len(blocks), min(lengths), max(lengths)])
+
+
+# ------------------------------------------------------------
+# اجرای اصلی
+# ------------------------------------------------------------
+
+def main():
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
 
     letters = extract_letters(INPUT_FILE)
 
     if not letters:
-        raise ValueError("No Arabic letters were extracted.")
+        raise ValueError("No Arabic letters were extracted. Check the input file.")
 
-    total = len(letters)
-    alphabet = sorted(set(letters))
+    # الفبای واقعی داده، با ترتیب ثابت؛ ة به‌علت تبدیل به ه نباید دیده شود.
+    alphabet = [letter for letter in ARABIC_LETTER_ORDER if letter in set(letters)]
+
+    # اگر نویسهٔ حرفی دیگری در متن وجود داشت، آن را هم از قلم نینداز.
+    extra_letters = sorted(set(letters) - set(alphabet))
+    alphabet.extend(extra_letters)
+
+    if "ة" in alphabet:
+        raise ValueError("Normalization error: ة must be converted to ه.")
 
     print("Quran text successfully loaded.")
-    print(f"Total letters: {total:,}")
+    print(f"Total letters: {len(letters):,}")
     print(f"Distinct letter categories: {len(alphabet)}")
+    print("Normalization check: ة is converted to ه.")
 
-    # -------------------------------------------------
-    # 2. Whole Quran, first half and first quarter
-    # -------------------------------------------------
+    # سه اندازهٔ کل کتاب، نصف و یک‌چهارم
+    total = len(letters)
+    whole_half_quarter = {
+        "Whole Quran": letters,
+        "First half": letters[: total // 2],
+        "First quarter": letters[: total // 4],
+    }
 
-    quarter_end = total // 4
-    half_end = total // 2
-
-    book_sections = [
-        (
-            "whole_quran",
-            "Whole Quran",
-            letters
-        ),
-        (
-            "first_half",
-            "First half of Quran",
-            letters[:half_end]
-        ),
-        (
-            "first_quarter",
-            "First quarter of Quran",
-            letters[:quarter_end]
-        ),
-    ]
-
-    probability_distributions = {}
-    summary_rows = []
-    all_probability_rows = []
-
-    for key, label, section_letters in book_sections:
-
-        probabilities = calculate_probabilities(
-            section_letters,
-            alphabet
-        )
-
-        # Save a separate CSV file for each book section.
-        save_probability_csv(
-            f"{key}_letter_pmf.csv",
-            probabilities
-        )
-
-        values = [
-            item["probability"]
-            for item in probabilities
-        ]
-
-        probability_distributions[label] = values
-
-        # Add these results to the general CSV data.
-        for item in probabilities:
-            all_probability_rows.append([
-                key,
-                label,
-                1,
-                item["letter"],
-                item["count"],
-                item["total"],
-                f'{item["probability"]:.12f}'
-            ])
-
-        summary_rows.append([
-            key,
-            label,
-            1,
-            len(section_letters),
-            len(section_letters),
-            len(alphabet)
-        ])
-
-    # -------------------------------------------------
-    # 3. Divide the Quran into 604 equal page-equivalents
-    # -------------------------------------------------
-
-    quarter_count = STANDARD_PAGE_COUNT * 4
-
-    quarter_boundaries = np.linspace(
-        0,
-        total,
-        quarter_count + 1,
-        dtype=int
-    )
-
-    quarter_segments = [
-        letters[
-            int(quarter_boundaries[i]):
-            int(quarter_boundaries[i + 1])
-        ]
-        for i in range(quarter_count)
-    ]
-
-    # -------------------------------------------------
-    # 4. Requested page-based segment sizes
-    # -------------------------------------------------
-
-    requested = [
-        ("quarter_page", 1, "1/4 page"),
-        ("half_page", 2, "1/2 page"),
-        ("20_pages", 80, "20 pages"),
-        ("10_pages", 40, "10 pages"),
-        ("5_pages", 20, "5 pages"),
-        ("4_pages", 16, "4 pages"),
-        ("3_pages", 12, "3 pages"),
-        ("2_pages", 8, "2 pages"),
-        ("1_page", 4, "1 page"),
-    ]
-
-    # -------------------------------------------------
-    # 5. Calculate probabilities for each segment size
-    # -------------------------------------------------
-
-    for key, quarter_units, label in requested:
-
-        blocks = []
-
-        for start in range(
-            0,
-            len(quarter_segments),
-            quarter_units
-        ):
-
-            group = quarter_segments[
-                start:start + quarter_units
-            ]
-
-            block_letters = [
-                char
-                for segment in group
-                for char in segment
-            ]
-
-            if block_letters:
-                blocks.append(block_letters)
-
-        histogram_values = []
-
-        for block_number, block in enumerate(blocks, start=1):
-
-            probabilities = calculate_probabilities(
-                block,
-                alphabet
-            )
-
-            for item in probabilities:
-
-                probability = item["probability"]
-
-                histogram_values.append(probability)
-
-                all_probability_rows.append([
-                    key,
-                    label,
-                    block_number,
-                    item["letter"],
-                    item["count"],
-                    item["total"],
-                    f"{probability:.12f}"
-                ])
-
-        probability_distributions[label] = histogram_values
-
-        # Save individual histogram.
-        plt.figure(figsize=(10, 6))
-
-        plt.hist(
-            histogram_values,
-            bins=30,
-            edgecolor="black"
-        )
-
-        plt.title(
-            f"Quran: Letter Probability Distribution ({label})"
-        )
-
-        plt.xlabel("Probability of a letter")
-        plt.ylabel("Number of observations")
-        plt.grid(axis="y", alpha=0.25)
-        plt.tight_layout()
-
-        plt.savefig(
-            OUTPUT_DIR / f"histogram_{key}.png",
-            dpi=180
-        )
-
-        plt.close()
-
-        summary_rows.append([
-            key,
-            label,
-            len(blocks),
-            min(map(len, blocks)),
-            max(map(len, blocks)),
-            len(histogram_values)
-        ])
-
-    # -------------------------------------------------
-    # 6. One combined histogram for all 12 conditions
-    # -------------------------------------------------
-
-    max_probability = max(
-        max(values)
-        for values in probability_distributions.values()
-    )
-
-    common_bins = np.linspace(
-        0,
-        max_probability,
-        31
-    )
-
-    plt.figure(figsize=(15, 9))
-
-    for label, values in probability_distributions.items():
-
-        plt.hist(
-            values,
-            bins=common_bins,
-            density=True,
-            histtype="step",
-            linewidth=1.8,
-            label=label
-        )
-
-    plt.title(
-        "Quran: Combined Letter Probability Distributions"
-    )
-
-    plt.xlabel("Probability of a letter")
-    plt.ylabel("Probability Density")
-
-    plt.legend(
-        title="Analyzed section",
-        fontsize=8
-    )
-
-    plt.grid(axis="y", alpha=0.25)
-    plt.tight_layout()
-
-    combined_file = OUTPUT_DIR / "combined_histogram.png"
-
-    plt.savefig(
-        combined_file,
-        dpi=300
-    )
-
-    plt.close()
-
-    # -------------------------------------------------
-    # 7. Save summary CSV
-    # -------------------------------------------------
-
-    with (
-        OUTPUT_DIR / "segment_summary.csv"
-    ).open(
+    with open(
+        os.path.join(OUTPUT_DIR, "whole_book_probabilities.csv"),
         "w",
         newline="",
-        encoding="utf-8-sig"
+        encoding="utf-8-sig",
     ) as file:
-
         writer = csv.writer(file)
+        writer.writerow(["scope", "total_letters", "letter", "count", "probability"])
 
-        writer.writerow([
-            "segment_key",
-            "segment_size",
-            "number_of_segments",
-            "min_letters_in_segment",
-            "max_letters_in_segment",
-            "number_of_probability_observations"
-        ])
-
-        writer.writerows(summary_rows)
-
-    # -------------------------------------------------
-    # 8. Save all letter probabilities in one CSV
-    # -------------------------------------------------
-
-    with (
-        OUTPUT_DIR / "all_letter_probabilities.csv"
-    ).open(
-        "w",
-        newline="",
-        encoding="utf-8-sig"
-    ) as file:
-
-        writer = csv.writer(file)
-
-        writer.writerow([
-            "segment_key",
-            "segment_size",
-            "segment_number",
-            "letter",
-            "letter_count",
-            "total_letters_in_segment",
-            "probability"
-        ])
-
-        writer.writerows(all_probability_rows)
-
-    # -------------------------------------------------
-    # 9. Print final report
-    # -------------------------------------------------
-
-    print("\nAnalysis completed successfully.")
-
-    print(f"Total Quran letters: {total:,}")
-    print(f"Distinct letter categories: {len(alphabet)}")
+        for scope_name, subset in whole_half_quarter.items():
+            counts = Counter(subset)
+            for letter in alphabet:
+                count = counts.get(letter, 0)
+                probability = count / len(subset) if subset else 0
+                writer.writerow([scope_name, len(subset), letter, count, probability])
 
     print("\nWhole-book calculations:")
+    print(f"Whole Quran: {len(letters):,} letters")
+    print(f"First half of Quran: {len(letters[: total // 2]):,} letters")
+    print(f"First quarter of Quran: {len(letters[: total // 4]):,} letters")
 
-    for key, label, section_letters in book_sections:
-        print(
-            f"{label}: "
-            f"{len(section_letters):,} letters"
-        )
+    plot_whole_half_quarter(letters, alphabet, OUTPUT_DIR)
+
+    # نه اندازهٔ صفحه‌ای: متن به 604*4 واحد یک‌چهارم صفحه تقسیم می‌شود.
+    total_quarter_units = ASSUMED_PAGES * 4
+    quarter_units = split_into_equal_units(letters, total_quarter_units)
 
     print("\nPage-based calculations:")
+    plot_segment_histograms(quarter_units, alphabet, OUTPUT_DIR)
 
-    for row in summary_rows[3:]:
-        print(
-            f"{row[1]}: "
-            f"{row[2]} segments; "
-            f"letters per segment: "
-            f"{row[3]}..{row[4]}"
+    # فایل مشخصات روش و نرمال‌سازی
+    with open(
+        os.path.join(OUTPUT_DIR, "analysis_method.txt"),
+        "w",
+        encoding="utf-8-sig",
+    ) as file:
+        file.write(
+            "Normalization rules:\n"
+            "- ة is converted to ه.\n"
+            "- Alef variants أ إ آ ٱ are converted to ا.\n"
+            "- ى is converted to ي.\n"
+            "- ؤ and ئ are converted to ء.\n"
+            "- Tatweel and Arabic combining marks are removed.\n"
+            "- Page-based segments are equal-length page-equivalents, "
+            "not actual printed page boundaries.\n"
+            "- Final incomplete blocks are retained and their lengths "
+            "are recorded separately.\n"
         )
 
-    print("\nCombined histogram saved at:")
-    print(combined_file.resolve())
-
+    print("\nAnalysis completed successfully.")
+    print(f"Total Quran letters: {len(letters):,}")
+    print(f"Distinct letter categories: {len(alphabet)}")
     print("\nAll results saved in:")
-    print(OUTPUT_DIR.resolve())
+    print(OUTPUT_DIR)
 
 
 if __name__ == "__main__":
