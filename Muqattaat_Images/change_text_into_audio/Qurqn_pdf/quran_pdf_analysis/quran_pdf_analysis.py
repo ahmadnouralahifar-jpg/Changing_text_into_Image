@@ -13,7 +13,7 @@ import matplotlib.pyplot as plt
 
 INPUT_FILE = (
     r"C:\Users\Mohammad\Documents\GitHub\projects\Quran_Research"
-    r"\data\quran_simple.txt"
+    r"\data\quran.txt"
 )
 
 OUTPUT_DIR = (
